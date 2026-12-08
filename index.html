@@ -1,0 +1,407 @@
+
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Happy Bird - Adventure</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;min-height:100vh;
+ background:linear-gradient(135deg,#142b49,#284e75);
+ font-family:Arial,sans-serif;color:white;
+ display:flex;justify-content:center;
+ align-items:center;padding:18px;
+}
+.container{width:100%;max-width:440px;text-align:center}
+h1{
+ color:#ffe66d;font-size:36px;
+ margin:5px 0 15px;
+ text-shadow:2px 3px #8b5b22;
+}
+.gamebox{
+ position:relative;width:100%;
+ border:5px solid white;border-radius:18px;
+ overflow:hidden;box-shadow:0 10px 30px #0007;
+ background:#70d6ff;
+}
+canvas{display:block;width:100%;height:auto;touch-action:manipulation}
+.panel{
+ background:#ffffff16;border:1px solid #ffffff35;
+ border-radius:15px;padding:12px;margin-top:13px;
+}
+.row{display:flex;justify-content:center;gap:9px;flex-wrap:wrap}
+button{
+ border:0;border-radius:12px;padding:11px 15px;
+ background:#ffcf40;color:#44300a;
+ font-weight:bold;font-size:15px;cursor:pointer;
+}
+button:active{transform:scale(.95)}
+button.selected{background:#52e0a0;outline:3px solid white}
+.small{font-size:13px;color:#d8edff;margin:10px 0 0}
+.stats{display:flex;justify-content:space-around;gap:8px}
+.stat{
+ background:#ffffff18;padding:10px;border-radius:10px;
+ flex:1;font-weight:bold;
+}
+.stat span{display:block;color:#ffe66d;font-size:22px;margin-top:5px}
+#leaderboard{list-style:none;padding:0;margin:8px 0 0;text-align:left}
+#leaderboard li{
+ padding:7px 10px;border-bottom:1px solid #ffffff25;
+ display:flex;justify-content:space-between;
+}
+#leaderboard li:first-child{color:#ffe66d;font-weight:bold}
+.title{color:#ffe66d;font-weight:bold;margin:3px}
+#startBtn{width:100%;margin-top:12px;font-size:18px}
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>🐤 HAPPY BIRD</h1>
+
+<div class="stats">
+ <div class="stat">ĐIỂM<span id="score">0</span></div>
+ <div class="stat">KỶ LỤC<span id="best">0</span></div>
+</div>
+
+<div class="gamebox" style="margin-top:12px">
+ <canvas id="game" width="400" height="600"></canvas>
+</div>
+
+<div class="panel">
+ <div class="title">🐦 CHỌN NHÂN VẬT</div>
+ <div class="row" id="birds" style="margin-top:10px">
+  <button class="selected" data-bird="0">🐤</button>
+  <button data-bird="1">🐥</button>
+  <button data-bird="2">🐧</button>
+  <button data-bird="3">🦜</button>
+  <button data-bird="4">🦉</button>
+ </div>
+ <button id="startBtn">▶ BẮT ĐẦU CHƠI</button>
+ <div class="row" style="margin-top:10px">
+  <button id="soundBtn">🔊 Âm thanh: Bật</button>
+  <button id="resetBtn">↻ Chơi lại</button>
+ </div>
+ <p class="small">SPACE / CLICK / CHẠM MÀN HÌNH để bay</p>
+</div>
+
+<div class="panel">
+ <div class="title">🏆 BẢNG XẾP HẠNG TOP 5</div>
+ <ol id="leaderboard"></ol>
+</div>
+
+<p class="small">HAPPY BIRD ADVENTURE © 2026</p>
+</div>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+const scoreEl=document.getElementById("score");
+const bestEl=document.getElementById("best");
+const board=document.getElementById("leaderboard");
+const startBtn=document.getElementById("startBtn");
+
+const birds=["🐤","🐥","🐧","🦜","🦉"];
+let selectedBird=0;
+let bird,pipes,score,frame,state;
+let soundOn=true;
+let audio=null;
+let lastTime=0;
+
+function getScores(){
+ try{
+  return JSON.parse(localStorage.getItem("happyBirdScores"))||[];
+ }catch(e){return []}
+}
+
+function saveScores(){
+ let scores=getScores();
+ scores.push(score);
+ scores.sort((a,b)=>b-a);
+ scores=scores.slice(0,5);
+ try{
+  localStorage.setItem("happyBirdScores",JSON.stringify(scores));
+ }catch(e){}
+ updateBoard();
+}
+
+function updateBoard(){
+ let scores=getScores();
+ let best=scores.length?Math.max(...scores):0;
+ bestEl.textContent=best;
+ board.innerHTML="";
+ if(scores.length===0){
+  board.innerHTML="<li><span>Chưa có kỷ lục</span><span>--</span></li>";
+  return;
+ }
+ scores.forEach((s,i)=>{
+  let li=document.createElement("li");
+  let left=document.createElement("span");
+  let right=document.createElement("span");
+  left.textContent=["🥇","🥈","🥉","🏅","🏅"][i]+" Hạng "+(i+1);
+  right.textContent=s+" điểm";
+  li.append(left,right);
+  board.appendChild(li);
+ });
+}
+
+// Âm thanh tạo trực tiếp bằng trình duyệt
+function playSound(type){
+ if(!soundOn)return;
+ try{
+  audio=audio||new(window.AudioContext||window.webkitAudioContext)();
+  if(audio.state==="suspended")audio.resume();
+  let osc=audio.createOscillator();
+  let gain=audio.createGain();
+  osc.connect(gain);
+  gain.connect(audio.destination);
+  let now=audio.currentTime;
+  let freq=type==="hit"?130:type==="score"?850:500;
+  osc.frequency.setValueAtTime(freq,now);
+  if(type==="hit"){
+   osc.frequency.exponentialRampToValueAtTime(55,now+.25);
+  }else{
+   osc.frequency.exponentialRampToValueAtTime(type==="score"?1200:700,now+.12);
+  }
+  gain.gain.setValueAtTime(.12,now);
+  gain.gain.exponentialRampToValueAtTime(.001,now+(type==="hit"?.3:.15));
+  osc.start(now);
+  osc.stop(now+(type==="hit"?.3:.15));
+ }catch(e){}
+}
+
+function resetGame(){
+ bird={x:90,y:280,v:0};
+ pipes=[];
+ score=0;
+ frame=0;
+ state="ready";
+ scoreEl.textContent=0;
+ startBtn.textContent="▶ BẮT ĐẦU CHƠI";
+ draw();
+}
+
+function startGame(){
+ if(state==="over")resetGame();
+ if(state==="ready"){
+  state="playing";
+  bird.v=-7;
+  startBtn.textContent="ĐANG CHƠI...";
+  playSound("flap");
+ }
+}
+
+function flap(){
+ if(state==="ready"){
+  startGame();
+  return;
+ }
+ if(state==="over"){
+  resetGame();
+  startGame();
+  return;
+ }
+ if(state==="playing"){
+  bird.v=-7;
+  playSound("flap");
+ }
+}
+
+function gameOver(){
+ if(state!=="playing")return;
+ state="over";
+ playSound("hit");
+ saveScores();
+ startBtn.textContent="🔄 CHƠI LẠI";
+}
+
+function update(dt){
+ if(state!=="playing")return;
+
+ let step=dt/16.67;
+ frame+=step;
+
+ bird.v+=.38*step;
+ bird.y+=bird.v*step;
+
+ if(frame>80){
+  frame=0;
+  let top=65+Math.random()*230;
+  pipes.push({
+   x:410,top:top,bottom:top+170,passed:false
+  });
+ }
+
+ pipes.forEach(p=>{
+  p.x-=2.7*step;
+
+  // Kiểm tra va chạm
+  if(bird.x+13>p.x && bird.x-13<p.x+58 &&
+    (bird.y-13<p.top || bird.y+13>p.bottom)){
+   gameOver();
+  }
+
+  // Tính điểm
+  if(!p.passed && p.x+58<bird.x){
+   p.passed=true;
+   score++;
+   scoreEl.textContent=score;
+   playSound("score");
+  }
+ });
+
+ pipes=pipes.filter(p=>p.x>-70);
+
+ if(bird.y<12||bird.y>575)gameOver();
+}
+
+function draw(){
+ // Bầu trời
+ let sky=ctx.createLinearGradient(0,0,0,600);
+ sky.addColorStop(0,"#58c8ff");
+ sky.addColorStop(1,"#d5f8ff");
+ ctx.fillStyle=sky;
+ ctx.fillRect(0,0,400,600);
+
+ // Mặt trời
+ ctx.fillStyle="#fff16a";
+ ctx.beginPath();
+ ctx.arc(325,85,35,0,Math.PI*2);
+ ctx.fill();
+
+ // Mây
+ ctx.fillStyle="white";
+ [[65,115],[220,180],[350,260]].forEach(([x,y])=>{
+  ctx.beginPath();
+  ctx.arc(x,y,18,0,Math.PI*2);
+  ctx.arc(x+22,y-10,24,0,Math.PI*2);
+  ctx.arc(x+48,y,18,0,Math.PI*2);
+  ctx.fill();
+ });
+
+ // Ống
+ pipes.forEach(p=>{
+  ctx.fillStyle="#24a148";
+  ctx.fillRect(p.x,0,58,p.top);
+  ctx.fillRect(p.x,p.bottom,58,600-p.bottom);
+
+  ctx.fillStyle="#16823b";
+  ctx.fillRect(p.x-5,p.top-22,68,22);
+  ctx.fillRect(p.x-5,p.bottom,68,22);
+
+  ctx.fillStyle="#51d76b";
+  ctx.fillRect(p.x+7,0,9,p.top-22);
+  ctx.fillRect(p.x+7,p.bottom+22,9,600-p.bottom-22);
+ });
+
+ // Mặt đất
+ ctx.fillStyle="#d6a34c";
+ ctx.fillRect(0,575,400,25);
+ ctx.fillStyle="#56bd45";
+ ctx.fillRect(0,570,400,8);
+
+ // Chim
+ ctx.save();
+ ctx.translate(bird.x,bird.y);
+ if(state==="playing"){
+  ctx.rotate(Math.min(.5,Math.max(-.5,bird.v*.055)));
+ }
+ ctx.font="38px Arial";
+ ctx.textAlign="center";
+ ctx.textBaseline="middle";
+ ctx.fillText(birds[selectedBird],0,0);
+ ctx.restore();
+
+ // Điểm
+ ctx.fillStyle="white";
+ ctx.font="bold 38px Arial";
+ ctx.textAlign="center";
+ ctx.lineWidth=4;
+ ctx.strokeStyle="#39708b";
+ ctx.strokeText(score,200,55);
+ ctx.fillText(score,200,55);
+
+ // Màn hình bắt đầu
+ if(state==="ready"){
+  message("HAPPY BIRD",245,"Chạm để bắt đầu!",295);
+ }
+ if(state==="over"){
+  ctx.fillStyle="#0009";
+  ctx.fillRect(0,0,400,600);
+  message("GAME OVER",260,"Điểm của bạn: "+score,310);
+  ctx.fillStyle="#ffe66d";
+  ctx.font="bold 20px Arial";
+  ctx.fillText("Kỷ lục: "+bestEl.textContent,200,355);
+  ctx.fillStyle="white";
+  ctx.font="16px Arial";
+  ctx.fillText("Nhấn CHƠI LẠI để tiếp tục",200,395);
+ }
+ ctx.textAlign="left";
+}
+
+function message(title,y,sub,subY){
+ ctx.fillStyle="#ffffffee";
+ ctx.fillRect(25,y-55,350,125);
+ ctx.fillStyle="#17405a";
+ ctx.textAlign="center";
+ ctx.font="bold 28px Arial";
+ ctx.fillText(title,200,y-15);
+ ctx.font="18px Arial";
+ ctx.fillText(sub,200,subY);
+}
+
+function loop(time){
+ let dt=lastTime?Math.min(time-lastTime,40):16.67;
+ lastTime=time;
+ update(dt);
+ draw();
+ requestAnimationFrame(loop);
+}
+
+// Chọn chim
+document.querySelectorAll("[data-bird]").forEach(btn=>{
+ btn.addEventListener("click",()=>{
+  if(state==="playing")return;
+  selectedBird=Number(btn.dataset.bird);
+  document.querySelectorAll("[data-bird]").forEach(b=>b.classList.remove("selected"));
+  btn.classList.add("selected");
+  draw();
+ });
+});
+
+// Điều khiển
+canvas.addEventListener("pointerdown",e=>{
+ e.preventDefault();
+ flap();
+});
+document.addEventListener("keydown",e=>{
+ if(e.code==="Space"||e.code==="ArrowUp"){
+  e.preventDefault();
+  flap();
+ }
+});
+
+startBtn.addEventListener("click",()=>{
+ if(state==="playing")return;
+ if(state==="over")resetGame();
+ startGame();
+});
+
+document.getElementById("resetBtn").addEventListener("click",resetGame);
+
+document.getElementById("soundBtn").addEventListener("click",()=>{
+ soundOn=!soundOn;
+ document.getElementById("soundBtn").textContent=
+ soundOn?"🔊 Âm thanh: Bật":"🔇 Âm thanh: Tắt";
+ if(soundOn)playSound("flap");
+});
+
+updateBoard();
+resetGame();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
